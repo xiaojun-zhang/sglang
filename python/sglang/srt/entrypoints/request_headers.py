@@ -31,3 +31,14 @@ def apply_header_overrides(obj, headers) -> None:
             raise HTTPException(
                 status_code=400, detail=f"invalid {header} header {value!r}: {e}"
             ) from e
+
+
+def apply_routed_encoder_header(obj, headers, *, header: str) -> None:
+    """Set ``obj.routed_encoder_urls`` from the comma-separated encoder
+    addresses in ``header``, when the request carries it."""
+    value = headers.get(header)
+    if value is None:
+        return
+    obj.routed_encoder_urls = [
+        address.strip() for address in value.split(",") if address.strip()
+    ]

@@ -25,6 +25,7 @@ from fastapi import FastAPI
 from fastapi.responses import ORJSONResponse, Response
 from transformers import PretrainedConfig
 
+from sglang.srt.disaggregation.encoder.routed_encoders import RoutedEncoderSelector
 from sglang.srt.distributed.parallel_state import get_mooncake_transfer_engine
 from sglang.srt.environ import envs
 from sglang.srt.hf_transformers import get_processor
@@ -1910,6 +1911,7 @@ class MMReceiverBase(ABC):
         self.encode_urls: List[str] = (
             encode_urls if encode_urls is not None else list(get_disagg().encoder_urls)
         )
+        self.routed_encoder_selector = RoutedEncoderSelector()
         self.recv_timeout = envs.SGLANG_ENCODER_RECV_TIMEOUT.get()
         self.host = get_local_ip_auto(get_serving().host)
         # A scheduler-side receiver works across its TP group; the tokenizer
@@ -2082,13 +2084,10 @@ class MMReceiverBase(ABC):
         recv_task = None
         send_time = time.monotonic()
         try:
-            # ``self.encode_urls`` is shared by reference with the bootstrap
-            # server (when running) so it always reflects the current set.
-            # Snapshot once for the duration of this request to avoid races
-            # against concurrent register / unregister.
-            encode_urls = list(self.encode_urls)
-
-            if len(encode_urls) == 0 or not need_wait_for_mm_inputs:
+            if not need_wait_for_mm_inputs:
+                return None
+            encode_urls, routed = self._select_encode_urls(request_obj)
+            if len(encode_urls) == 0:
                 return None
             req_id = uuid.uuid4().hex
             embedding_port, recv_socket = get_zmq_socket_on_host(
@@ -2098,7 +2097,8 @@ class MMReceiverBase(ABC):
             modalities = [m.get("modality") for m in mm_data]
             logger.info(
                 f"[{req_id}] Sending encode request to E, "
-                f"modalities={modalities}, num_items={len(mm_data)}"
+                f"modalities={modalities}, num_items={len(mm_data)}, "
+                f"encoders={encode_urls}{_routed_suffix(routed)}"
             )
             send_time = time.monotonic()
             encode_task = asyncio.create_task(
@@ -2216,15 +2216,13 @@ class MMReceiverBase(ABC):
         if obj.rid is None:
             obj.rid = uuid.uuid4().hex
 
-        # ``self.encode_urls`` is the shared list maintained by the bootstrap
-        # server (and pre-populated with --encoder-urls); take a snapshot for
-        # the duration of this dispatch.
-        encode_urls = list(self.encode_urls)
+        encode_urls, routed = self._select_encode_urls(obj)
 
         if mm_data and encode_urls:
             logger.info(
                 f"Dispatching {len(mm_data)} mm items to {len(encode_urls)} "
                 f"encoder(s) {encode_urls} for request {obj.rid}"
+                f"{_routed_suffix(routed)}"
             )
             obj.need_wait_for_mm_inputs = True
 
@@ -2265,6 +2263,26 @@ class MMReceiverBase(ABC):
                 )
             obj.need_wait_for_mm_inputs = False
             return None
+
+    def _select_encode_urls(self, request_obj) -> Tuple[List[str], bool]:
+        """The encoders for one request, and whether its router selected them:
+        the registered encoders its ``routed_encoder_urls`` name, or every
+        registered encoder when they name none."""
+        # ``self.encode_urls`` is shared by reference with the bootstrap
+        # server (when running) so it always reflects the current set.
+        # Snapshot once for the duration of this request to avoid races
+        # against concurrent register / unregister.
+        encode_urls = list(self.encode_urls)
+        if (
+            isinstance(request_obj, GenerateReqInput)
+            and request_obj.routed_encoder_urls
+        ):
+            selected = self.routed_encoder_selector.select(
+                hints=request_obj.routed_encoder_urls, registered=encode_urls
+            )
+            if selected:
+                return selected, True
+        return encode_urls, False
 
     def _sync_fail_info_across_tp(self, waiting_req: WaitingMMRequestBase) -> None:
         """Share encoder error fields across TP ranks before abort.
@@ -2915,6 +2933,10 @@ class MMReceiverGrpc(MMReceiverBase):
             for encode_request in encode_requests
         ]
         await _gather_blocking_grpc_calls(grpc_tasks)
+
+
+def _routed_suffix(routed: bool) -> str:
+    return " selected by the router" if routed else ""
 
 
 def _validate_transport_mode(transport_mode: str, encoder_urls):

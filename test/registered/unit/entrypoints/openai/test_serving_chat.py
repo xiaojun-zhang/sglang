@@ -1704,6 +1704,37 @@ class ServingChatTestCase(CustomTestCase):
         self.assertEqual(request.model_dump(), body)
         self.assertFalse(hasattr(request, "conversation_id"))
 
+    def test_chat_reads_routed_encoders_from_the_configured_header_only(self):
+        """Only the header SGLANG_ENCODER_ROUTING_HEADER names is read, so a
+        server without it ignores what a client sends."""
+        request = ChatCompletionRequest(
+            model="x", messages=[{"role": "user", "content": "Hi?"}]
+        )
+        self.fastapi_request.headers = {
+            "x-llm-d-encoder-hosts-ports": "10.0.0.5:8000, [fd00::6]:8000,"
+        }
+        processed_messages = MessageProcessingResult(
+            "Test prompt", [1, 2, 3], None, None, [], [], None
+        )
+        cases = [
+            (None, None),
+            ("x-other-header", None),
+            ("x-llm-d-encoder-hosts-ports", ["10.0.0.5:8000", "[fd00::6]:8000"]),
+        ]
+        for header, expected in cases:
+            with (
+                self.subTest(header=header),
+                envs.SGLANG_ENCODER_ROUTING_HEADER.override(header),
+                patch.object(
+                    self.chat, "_process_messages", return_value=processed_messages
+                ),
+            ):
+                get_or_create_event_loop().run_until_complete(
+                    self.chat.handle_request(request, self.fastapi_request)
+                )
+                adapted_request = self.tm.generate_request.call_args.args[0]
+                self.assertEqual(adapted_request.routed_encoder_urls, expected)
+
     def test_convert_to_internal_request_rejects_stream_token_ids(self):
         for field in ("return_prompt_token_ids", "return_token_ids"):
             req = ChatCompletionRequest(
