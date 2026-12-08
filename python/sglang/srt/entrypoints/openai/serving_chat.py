@@ -98,7 +98,10 @@ from sglang.srt.entrypoints.openai.utils import (
     spec_tokens_details_from_meta_info,
     token_id_to_bytes,
 )
-from sglang.srt.entrypoints.request_headers import apply_header_overrides
+from sglang.srt.entrypoints.request_headers import (
+    apply_header_overrides,
+    apply_routed_encoder_header,
+)
 from sglang.srt.environ import envs
 from sglang.srt.function_call.core_types import ToolCallItem
 from sglang.srt.function_call.function_call_parser import FunctionCallParser
@@ -1419,6 +1422,11 @@ class OpenAIServingChat(OpenAIServingBase):
             and envs.SGLANG_ENABLE_REQUEST_HEADER_OVERRIDES.get()
         ):
             apply_header_overrides(adapted_request, raw_request.headers)
+        routing_header = envs.SGLANG_ENCODER_ROUTING_HEADER.get()
+        if raw_request is not None and routing_header:
+            apply_routed_encoder_header(
+                adapted_request, raw_request.headers, header=routing_header
+            )
 
         if processed_messages.uses_response_template:
             self._set_response_parser_context(

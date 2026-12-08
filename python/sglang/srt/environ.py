@@ -1683,6 +1683,9 @@ class Envs:
     # Encoder pipeline and disaggregation
     # ===================================================================
     SGLANG_ENCODER_GRPC_TIMEOUT_SECS = EnvInt(60)
+    # Request header naming the encoders an external router selected for a
+    # Python language worker (GenerateReqInput.routed_encoder_urls); unset: none.
+    SGLANG_ENCODER_ROUTING_HEADER = EnvStr(None)
     # Encoder receiver selection: http|grpc (used by EPD paths).
     SGLANG_ENCODER_MM_RECEIVER_MODE = EnvStr("http")
     SGLANG_ENCODER_RECV_TIMEOUT = EnvFloat(180.0)

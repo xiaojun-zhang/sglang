@@ -19,6 +19,30 @@ When launching a language-only model, you must additionally specify the encoder 
 
 We support multiple encoder transfer backends, including zmq_to_scheduler, zmq_to_tokenizer, and mooncake (the default is zmq_to_scheduler). The backend can be selected using `--encoder-transfer-backend`.
 
+### Router-selected encoders
+
+By default a language worker on the Python server splits the media items of
+each request across all of its encoders. A router that tracks the load of each
+encoder, such as the llm-d Endpoint Picker, can instead select the encoders for
+a request while the language worker still sends the `/encode` requests itself.
+Set `SGLANG_ENCODER_ROUTING_HEADER` on the language worker to the name of the
+request header that carries the selection, for example
+`SGLANG_ENCODER_ROUTING_HEADER=x-llm-d-encoder-hosts-ports`. The header value is
+a comma-separated list of encoder addresses, each `host:port` or a URL.
+`/generate` and `/v1/chat/completions` read it, and a `/generate` body can set
+the same list in `routed_encoder_urls`.
+
+The language worker sends all media items of the request to the encoders that
+the addresses name, in their order, and splits them across all encoders when
+the addresses name none. An address names an encoder of `--encoder-urls`, or
+one registered with the encoder bootstrap server, when it has the same host and
+port, or when it is an IP address that the encoder's host name resolves to.
+Host names are resolved in the background, so a request whose address names
+an encoder by an IP address not resolved yet, such as the first request or one
+after the encoder restarts with a new IP address, uses all encoders. An address
+never adds an encoder: an address that names none of them is ignored with a
+warning in the log.
+
 ### Encoder transfer with Mooncake
 
 `--encoder-transfer-backend mooncake` controls **how encoder outputs are transferred** between encoder and language/prefill services. It is an encoder transfer option and can be used independently of the global multimodal embedding cache.

@@ -346,6 +346,10 @@ class GenerateReqInput:
     # Snapshot of encoder URLs at the time tokenizer-side computed
     # ``num_items_assigned``.
     encoder_urls: Optional[List[str]] = None
+    # Encoders an external router selected, as ``host:port`` or URLs. The
+    # language worker dispatches to the registered encoders they name, or to
+    # all registered encoders when they name none.
+    routed_encoder_urls: Optional[List[str]] = None
 
     # Multimodal tiling controls (extensions)
     max_dynamic_patch: Optional[int] = None
