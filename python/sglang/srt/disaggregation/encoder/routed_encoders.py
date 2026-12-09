@@ -9,7 +9,16 @@ import math
 import socket
 import threading
 import time
-from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from typing import (
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+)
 from urllib.parse import urlsplit
 
 from sglang.srt.utils.network import NetworkAddress
@@ -56,6 +65,11 @@ def _encoder_endpoint(address: str) -> Optional[_Endpoint]:
     return _canonical_host(host), port
 
 
+def _host_names(endpoints: Iterable[_Endpoint]) -> List[str]:
+    """The host names, not IPs, of ``endpoints``, sorted and without repeats."""
+    return sorted({host for host, _ in endpoints if not _is_ip(host)})
+
+
 def _start_daemon_thread(target: Callable[[], None]) -> None:
     threading.Thread(target=target, daemon=True, name="RoutedEncoderResolve").start()
 
@@ -65,9 +79,9 @@ class RoutedEncoderSelector:
 
     A router names an encoder by an address it reaches it at, usually its IP,
     while ``--encoder-urls`` can name the same encoder by host name. Host names
-    are resolved off the request path: a hint that matches no registered URL
-    starts a resolution of the registered host names, at most once per
-    ``resolve_interval_s``, and matches nothing for the request that started it.
+    are resolved off the request path, at most once per ``resolve_interval_s``:
+    by ``resolve_in_background``, and when a hint matches no registered URL. A
+    hint that starts a resolution matches nothing for its own request.
     """
 
     def __init__(
@@ -86,6 +100,19 @@ class RoutedEncoderSelector:
         self._resolving = False
         self._last_resolve = -math.inf
         self._last_warning = -math.inf
+
+    def resolve_in_background(self, registered: Sequence[str]) -> None:
+        """Start resolving the host names of the ``registered`` encoder URLs,
+        so that the first hint naming one of those encoders by IP matches."""
+        names = _host_names(
+            endpoint
+            for endpoint in map(_encoder_endpoint, registered)
+            if endpoint is not None
+        )
+        with self._lock:
+            resolve = self._claim_resolve(names=names, now=time.monotonic())
+        if resolve:
+            self._run_in_background(lambda: self._resolve(names))
 
     def select(self, *, hints: Sequence[str], registered: Sequence[str]) -> List[str]:
         """The URLs of ``registered`` that ``hints`` name, in hint order and
@@ -129,17 +156,10 @@ class RoutedEncoderSelector:
     def _on_unmatched(
         self, *, unmatched: List[str], urls_by_endpoint: Dict[_Endpoint, str]
     ) -> None:
-        names = sorted({name for name, _ in urls_by_endpoint if not _is_ip(name)})
+        names = _host_names(urls_by_endpoint)
         now = time.monotonic()
         with self._lock:
-            resolve = (
-                bool(names)
-                and not self._resolving
-                and now - self._last_resolve >= self._resolve_interval_s
-            )
-            if resolve:
-                self._resolving = True
-                self._last_resolve = now
+            resolve = self._claim_resolve(names=names, now=now)
             warn = now - self._last_warning >= _UNMATCHED_WARNING_INTERVAL_S
             if warn:
                 self._last_warning = now
@@ -153,6 +173,17 @@ class RoutedEncoderSelector:
             )
         if resolve:
             self._run_in_background(lambda: self._resolve(names))
+
+    def _claim_resolve(self, *, names: List[str], now: float) -> bool:
+        """Whether a resolution of ``names`` starts now, which the caller then
+        runs. The caller holds ``self._lock``."""
+        if not names or self._resolving:
+            return False
+        if now - self._last_resolve < self._resolve_interval_s:
+            return False
+        self._resolving = True
+        self._last_resolve = now
+        return True
 
     def _resolve(self, names: List[str]) -> None:
         try:

@@ -2,7 +2,7 @@
 
 import socket
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sglang.srt.disaggregation.encoder.routed_encoders import RoutedEncoderSelector
 from sglang.test.ci.ci_register import register_cpu_ci
@@ -89,6 +89,26 @@ class TestRoutedEncoderSelector(CustomTestCase):
         self.assertEqual(second, [url])
         self.assertEqual(other_port, [])
         resolve.assert_called_once()
+
+    def test_resolving_registered_names_lets_the_first_ip_hint_match(self):
+        """A language worker resolves its encoder host names before the first
+        routed request, so that request matches; registered IPs need no
+        resolution."""
+        registered = ["http://encode-cpu-0.encode:8000", "http://10.0.0.9:8000"]
+        selector = RoutedEncoderSelector(run_in_background=_run_now)
+        with patch(_GETADDRINFO, return_value=_addrinfo("10.0.0.7")) as resolve:
+            selector.resolve_in_background(registered)
+            first = selector.select(hints=["10.0.0.7:8000"], registered=registered)
+        self.assertEqual(first, ["http://encode-cpu-0.encode:8000"])
+        self.assertEqual(
+            [call.args[0] for call in resolve.call_args_list], ["encode-cpu-0.encode"]
+        )
+
+    def test_registered_ips_start_no_resolution(self):
+        run_in_background = Mock()
+        selector = RoutedEncoderSelector(run_in_background=run_in_background)
+        selector.resolve_in_background(["http://10.0.0.9:8000", "[fd00::5]:8000"])
+        run_in_background.assert_not_called()
 
     def test_a_changed_address_is_resolved_again_after_the_interval(self):
         """A restarted encoder gets a new IP under the same name. Misses

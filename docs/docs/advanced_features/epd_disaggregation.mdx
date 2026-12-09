@@ -37,11 +37,12 @@ the addresses name, in their order, and splits them across all encoders when
 the addresses name none. An address names an encoder of `--encoder-urls`, or
 one registered with the encoder bootstrap server, when it has the same host and
 port, or when it is an IP address that the encoder's host name resolves to.
-Host names are resolved in the background, so a request whose address names
-an encoder by an IP address not resolved yet, such as the first request or one
-after the encoder restarts with a new IP address, uses all encoders. An address
-never adds an encoder: an address that names none of them is ignored with a
-warning in the log.
+Host names are resolved in the background: when the language worker starts
+with `SGLANG_ENCODER_ROUTING_HEADER` set, and again, at most every five seconds,
+when an address names no encoder. A request whose address names an encoder by an IP address not resolved
+yet, such as one after the encoder restarts with a new IP address, uses all
+encoders. An address never adds an encoder: an address that names none of them
+is ignored with a warning in the log.
 
 ### Encoder transfer with Mooncake
 

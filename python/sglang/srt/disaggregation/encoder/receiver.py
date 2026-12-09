@@ -1892,6 +1892,10 @@ class MMReceiverBase(ABC):
             encode_urls if encode_urls is not None else list(get_disagg().encoder_urls)
         )
         self.routed_encoder_selector = RoutedEncoderSelector()
+        if envs.SGLANG_ENCODER_ROUTING_HEADER.get():
+            # A router names encoders by IP, and --encoder-urls often by host
+            # name: resolve those before the first routed request arrives.
+            self.routed_encoder_selector.resolve_in_background(self.encode_urls)
         self.recv_timeout = envs.SGLANG_ENCODER_RECV_TIMEOUT.get()
         self.host = get_local_ip_auto(get_serving().host)
         # A scheduler-side receiver works across its TP group; the tokenizer
