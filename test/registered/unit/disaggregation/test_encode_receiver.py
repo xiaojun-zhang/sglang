@@ -3,6 +3,7 @@
 import asyncio
 import time
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -16,6 +17,7 @@ from sglang.srt.disaggregation.encoder.receiver import (
     WaitingRDMARequest,
 )
 from sglang.srt.disaggregation.encoder.routed_encoders import RoutedEncoderSelector
+from sglang.srt.environ import envs
 from sglang.srt.managers.io_struct import (
     AbortReq,
     GenerateReqInput,
@@ -277,6 +279,44 @@ class TestRoutedEncoderDispatch(CustomTestCase):
         self.assertEqual(
             receiver.encode.call_args.kwargs["encode_urls"], ["http://10.0.0.2:8000"]
         )
+
+
+def _construct_tokenizer_side_receiver():
+    """Build an MMReceiverHTTP through its constructor, as the tokenizer process
+    does, and return it with the mock that replaces
+    RoutedEncoderSelector.resolve_in_background."""
+    module = "sglang.srt.disaggregation.encoder.receiver"
+    runtime_context = {
+        "get_disagg": SimpleNamespace(
+            encoder_transfer_backend="zmq_to_tokenizer", encoder_urls=list(_ENCODERS)
+        ),
+        "get_serving": SimpleNamespace(host="127.0.0.1"),
+        "get_parallel": SimpleNamespace(tp_rank=0, tp_size=1, tp_group=None),
+        "get_device": SimpleNamespace(device="cpu", gpu_id=0),
+        "get_local_ip_auto": "127.0.0.1",
+    }
+    with ExitStack() as stack:
+        for name, value in runtime_context.items():
+            stack.enter_context(patch(f"{module}.{name}", return_value=value))
+        stack.enter_context(patch(f"{module}.zmq"))
+        resolve = stack.enter_context(
+            patch.object(RoutedEncoderSelector, "resolve_in_background")
+        )
+        receiver = MMReceiverHTTP(server_args=Mock())
+    return receiver, resolve
+
+
+class TestRoutedEncoderStartupResolution(CustomTestCase):
+    def test_a_routing_header_resolves_the_encoder_urls_at_startup(self):
+        with envs.SGLANG_ENCODER_ROUTING_HEADER.override("x-llm-d-encoder-hosts-ports"):
+            receiver, resolve = _construct_tokenizer_side_receiver()
+        self.assertEqual(receiver.encode_urls, _ENCODERS)
+        resolve.assert_called_once_with(receiver.encode_urls)
+
+    def test_without_a_routing_header_nothing_is_resolved_at_startup(self):
+        with envs.SGLANG_ENCODER_ROUTING_HEADER.override(None):
+            _, resolve = _construct_tokenizer_side_receiver()
+        resolve.assert_not_called()
 
 
 class TestRDMAViewDtype(CustomTestCase):
