@@ -412,6 +412,10 @@ class GenerateReqInput:
     # Snapshot of encoder URLs at the time tokenizer-side computed
     # ``num_items_assigned``.
     encoder_urls: Optional[List[str]] = None
+    # Encoders an external router selected, as ``host:port`` or URLs. The
+    # language worker dispatches to the registered encoders they name, or to
+    # all registered encoders when they name none.
+    routed_encoder_urls: Optional[List[str]] = None
     # The encoder an external router selected. Only the Rust server's private
     # listener consumes it; this ingress dispatches to encoders itself.
     encoder_handoff: Optional[dict] = None

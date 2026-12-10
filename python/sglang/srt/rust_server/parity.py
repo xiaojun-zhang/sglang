@@ -103,6 +103,7 @@ RUST_SERVER_IGNORED_BY_DESIGN: Dict[str, str] = {
     "trust_mm_content_hashes": "Only lets Python's preprocessing cache skip reading media it holds; Rust reads every item, with the same result.",
     "SGLANG_ENCODER_DISPATCH_MIN_ITEMS": "Only with --enable-adaptive-dispatch-to-encoder, which is refused with --language-only.",
     "encoder_bootstrap_port": "The Rust server dispatches to no encoder; an external router does.",
+    "SGLANG_ENCODER_ROUTING_HEADER": "The Rust server dispatches to no encoder; a router names one in encoder_handoff.",
     # Logs, tests and debugging.
     "ep_join_mode": "Only named in a log line.",
     "soft_watchdog_timeout": "Log-only watchdog over the Python frontend's loops.",
